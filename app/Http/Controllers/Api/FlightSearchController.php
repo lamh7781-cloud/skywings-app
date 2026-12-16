@@ -31,20 +31,29 @@ class FlightSearchController extends Controller
 
     public function index(Request $request): JsonResponse|AnonymousResourceCollection
     {
-        if ($request->hasAny(['from', 'to', 'return_date'])) {
+        if (
+            $request->hasAny(['from', 'to'])
+            && (
+                $request->filled('departure_date')
+                || (! $request->has('departure_date') && $request->filled('date'))
+            )
+        ) {
             return $this->__invoke($request);
         }
 
         $request->merge([
             'origin' => $request->input('origin', $request->input('from')),
             'destination' => $request->input('destination', $request->input('to')),
-            'departure_date' => $request->input('date', $request->input('departure_date')),
+            'departure_date' => $request->has('departure_date')
+                ? $request->input('departure_date')
+                : $request->input('date'),
         ]);
 
         $filters = $request->validate([
             'origin' => ['nullable', 'string', 'max:191'],
             'destination' => ['nullable', 'string', 'max:191'],
-            'departure_date' => ['nullable', 'date_format:Y-m-d'],
+            'departure_date' => ['nullable', 'date'],
+            'return_date' => ['nullable', 'date'],
             'time_slot' => ['nullable', Rule::in(['morning', 'afternoon', 'evening'])],
             'airline' => ['nullable', 'string', 'max:191'],
             'cabin_class' => ['nullable', Rule::in(Flight::CABIN_CLASSES)],
@@ -63,10 +72,6 @@ class FlightSearchController extends Controller
             ->when(
                 $filters['destination'] ?? null,
                 fn (Builder $query, string $value) => $query->where('destination', 'like', "%{$value}%"),
-            )
-            ->when(
-                $filters['departure_date'] ?? null,
-                fn (Builder $query, string $value) => $query->whereDate('departure_time', $value),
             )
             ->when(
                 $filters['airline'] ?? null,
@@ -91,6 +96,10 @@ class FlightSearchController extends Controller
                     ->whereTime('departure_time', '<=', $end);
             });
 
+        if ($request->filled('departure_date')) {
+            $query->whereDate('departure_time', $filters['departure_date']);
+        }
+
         $sortBy = $filters['sort_by'] ?? 'departure_time';
         $sortDirection = $filters['sort_direction'] ?? 'asc';
 
@@ -108,7 +117,9 @@ class FlightSearchController extends Controller
         $request->merge([
             'origin' => $request->input('origin', $request->input('from')),
             'destination' => $request->input('destination', $request->input('to')),
-            'departure_date' => $request->input('departure_date', $request->input('date')),
+            'departure_date' => $request->has('departure_date')
+                ? $request->input('departure_date')
+                : $request->input('date'),
             'passengers' => $request->input('passengers', 1),
             'cabin_class' => $request->input('cabin_class', 'economy'),
         ]);
@@ -116,8 +127,8 @@ class FlightSearchController extends Controller
         $filters = $request->validate([
             'origin' => ['required', 'string', 'max:191'],
             'destination' => ['required', 'string', 'max:191', 'different:origin'],
-            'departure_date' => ['required', 'date_format:Y-m-d'],
-            'return_date' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:departure_date'],
+            'departure_date' => ['nullable', 'date'],
+            'return_date' => ['nullable', 'date'],
             'passengers' => ['required', 'integer', 'between:1,9'],
             'cabin_class' => ['required', Rule::in(Flight::CABIN_CLASSES)],
         ]);
@@ -125,12 +136,12 @@ class FlightSearchController extends Controller
         $outbound = $this->matchingFlights(
             $filters['origin'],
             $filters['destination'],
-            $filters['departure_date'],
+            $filters['departure_date'] ?? null,
             (int) $filters['passengers'],
             $filters['cabin_class'],
         );
 
-        $return = isset($filters['return_date'])
+        $return = ! empty($filters['return_date'])
             ? $this->matchingFlights(
                 $filters['destination'],
                 $filters['origin'],
@@ -148,7 +159,7 @@ class FlightSearchController extends Controller
             'meta' => [
                 'origin' => $filters['origin'],
                 'destination' => $filters['destination'],
-                'departure_date' => $filters['departure_date'],
+                'departure_date' => $filters['departure_date'] ?? null,
                 'return_date' => $filters['return_date'] ?? null,
                 'passengers' => (int) $filters['passengers'],
                 'cabin_class' => $filters['cabin_class'],
@@ -162,14 +173,14 @@ class FlightSearchController extends Controller
     private function matchingFlights(
         string $origin,
         string $destination,
-        string $date,
+        ?string $date,
         int $passengers,
         string $cabinClass,
     ): Collection {
         return Flight::query()
             ->where('origin', 'like', "%{$origin}%")
             ->where('destination', 'like', "%{$destination}%")
-            ->whereDate('departure_time', $date)
+            ->when($date, fn (Builder $query, string $value) => $query->whereDate('departure_time', $value))
             ->where('cabin_class', $cabinClass)
             ->where('available_seats', '>=', $passengers)
             ->whereIn('status', ['scheduled', 'delayed'])

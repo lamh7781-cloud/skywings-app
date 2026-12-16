@@ -65,18 +65,88 @@ class FlightApiTest extends TestCase
             ->assertJsonPath('meta.passengers', 2);
     }
 
-    public function test_search_rejects_a_return_date_before_the_departure_date(): void
+    public function test_search_does_not_require_a_departure_date_and_rejects_malformed_return_dates(): void
     {
         $this->getJson('/api/flights/search?'.http_build_query([
             'origin' => 'Hà Nội',
             'destination' => 'Đà Nẵng',
-            'departure_date' => '2026-12-10',
-            'return_date' => '2026-12-09',
+            'return_date' => 'not-a-date',
             'passengers' => 1,
             'cabin_class' => 'economy',
         ]))
             ->assertUnprocessable()
             ->assertJsonValidationErrors(['return_date']);
+    }
+
+    public function test_blank_departure_date_and_leftover_return_date_list_all_matching_days(): void
+    {
+        $cheaperFlight = Flight::create([
+            'flight_number' => 'VN121',
+            'origin' => 'SGN',
+            'destination' => 'HAN',
+            'departure_time' => '2026-12-01 06:30:00',
+            'price' => 1000000,
+            'cabin_class' => 'economy',
+            'seats_available' => 5,
+        ]);
+        Flight::create([
+            'flight_number' => 'VN122',
+            'origin' => 'SGN',
+            'destination' => 'HAN',
+            'departure_time' => '2026-12-02 09:30:00',
+            'price' => 1200000,
+            'cabin_class' => 'economy',
+            'seats_available' => 5,
+        ]);
+        Flight::create([
+            'flight_number' => 'VN123',
+            'origin' => 'SGN',
+            'destination' => 'HAN',
+            'departure_time' => '2026-12-03 14:30:00',
+            'price' => 900000,
+            'cabin_class' => 'economy',
+            'seats_available' => 5,
+        ]);
+
+        $this->getJson('/api/flights?'.http_build_query([
+            'from' => 'SGN',
+            'to' => 'HAN',
+            'departure_date' => '',
+            'date' => '2026-12-01',
+            'return_date' => '2026-12-10',
+            'time_slot' => 'morning',
+            'sort_by' => 'price',
+        ]))
+            ->assertOk()
+            ->assertJsonCount(2, 'data')
+            ->assertJsonPath('data.0.id', $cheaperFlight->id)
+            ->assertJsonPath('data.0.flight_number', 'VN121')
+            ->assertJsonPath('data.1.flight_number', 'VN122');
+    }
+
+    public function test_search_endpoint_without_departure_date_returns_all_outbound_days(): void
+    {
+        $flight = Flight::create([
+            'flight_number' => 'VN131',
+            'origin' => 'SGN',
+            'destination' => 'HAN',
+            'departure_time' => '2026-12-01 06:30:00',
+            'price' => 1000000,
+            'cabin_class' => 'economy',
+            'seats_available' => 5,
+        ]);
+
+        $this->getJson('/api/flights/search?'.http_build_query([
+            'origin' => 'SGN',
+            'destination' => 'HAN',
+            'return_date' => '',
+            'passengers' => 1,
+            'cabin_class' => 'economy',
+        ]))
+            ->assertOk()
+            ->assertJsonPath('data.outbound.0.id', $flight->id)
+            ->assertJsonPath('meta.departure_date', null)
+            ->assertJsonPath('meta.return_date', null);
     }
 
     public function test_search_accepts_from_to_and_date_query_parameters_with_default_passenger_and_cabin_class(): void
