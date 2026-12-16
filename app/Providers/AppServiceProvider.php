@@ -18,6 +18,9 @@ class AppServiceProvider extends ServiceProvider
     {
         Schema::defaultStringLength(191);
 
-        Gate::define('manage-flights', fn (User $user): bool => $user->is_admin);
+        Gate::define(
+            'manage-flights',
+            fn (User $user): bool => $user->role === 'admin' || $user->is_admin,
+        );
     }
 }

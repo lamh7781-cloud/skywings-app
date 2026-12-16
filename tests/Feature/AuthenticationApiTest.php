@@ -25,7 +25,8 @@ class AuthenticationApiTest extends TestCase
             ->assertCreated()
             ->assertJsonPath('user.name', 'SkyWings User')
             ->assertJsonPath('user.is_admin', false)
-            ->assertJsonStructure(['token', 'user' => ['id', 'name', 'email', 'is_admin']]);
+            ->assertJsonPath('user.role', 'user')
+            ->assertJsonStructure(['token', 'user' => ['id', 'name', 'email', 'is_admin', 'role']]);
 
         $this->assertDatabaseHas('users', ['email' => 'traveler@example.com']);
         $this->assertDatabaseHas('personal_access_tokens', ['name' => 'skywings-web']);

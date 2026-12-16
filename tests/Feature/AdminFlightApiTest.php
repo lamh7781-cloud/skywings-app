@@ -90,7 +90,7 @@ class AdminFlightApiTest extends TestCase
         $this->withHeaders($headers)
             ->postJson('/api/admin/flights', $data)
             ->assertUnprocessable()
-            ->assertJsonValidationErrors(['flight_number']);
+            ->assertJsonValidationErrors(['flight_code']);
 
         $this->assertDatabaseCount('flights', 2);
     }

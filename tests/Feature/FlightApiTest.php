@@ -122,6 +122,8 @@ class FlightApiTest extends TestCase
 
     public function test_featured_flights_include_only_upcoming_flights_with_available_seats_ordered_by_price(): void
     {
+        $this->travelTo('2026-11-16 12:00:00');
+
         Flight::create([
             'flight_number' => 'VN301',
             'origin' => 'Hà Nội (HAN)',
@@ -130,6 +132,7 @@ class FlightApiTest extends TestCase
             'price' => 1350000,
             'cabin_class' => 'economy',
             'seats_available' => 12,
+            'is_featured' => true,
         ]);
         Flight::create([
             'flight_number' => 'VN302',
@@ -157,6 +160,7 @@ class FlightApiTest extends TestCase
             'price' => 1100000,
             'cabin_class' => 'economy',
             'seats_available' => 6,
+            'is_featured' => true,
         ]);
 
         $this->getJson('/api/flights/featured')
@@ -164,5 +168,103 @@ class FlightApiTest extends TestCase
             ->assertJsonCount(2, 'data')
             ->assertJsonPath('data.0.flight_number', 'VN304')
             ->assertJsonPath('data.1.flight_number', 'VN301');
+    }
+
+    public function test_flight_list_filters_routes_date_time_slot_airline_and_price_order(): void
+    {
+        $matchingFlight = Flight::create([
+            'flight_number' => 'VN501',
+            'airline' => 'Vietnam Airlines',
+            'origin' => 'SGN',
+            'destination' => 'HAN',
+            'departure_time' => '2026-12-20 09:15:00',
+            'price' => 1200000,
+            'cabin_class' => 'economy',
+            'seats_available' => 10,
+        ]);
+        Flight::create([
+            'flight_number' => 'VJ502',
+            'airline' => 'Vietjet Air',
+            'origin' => 'SGN',
+            'destination' => 'HAN',
+            'departure_time' => '2026-12-20 14:15:00',
+            'price' => 900000,
+            'cabin_class' => 'economy',
+            'seats_available' => 10,
+        ]);
+        Flight::create([
+            'flight_number' => 'VN503',
+            'airline' => 'Vietnam Airlines',
+            'origin' => 'HAN',
+            'destination' => 'SGN',
+            'departure_time' => '2026-12-20 09:15:00',
+            'price' => 800000,
+            'cabin_class' => 'economy',
+            'seats_available' => 10,
+        ]);
+
+        $this->getJson('/api/flights?'.http_build_query([
+            'origin' => 'SGN',
+            'destination' => 'HAN',
+            'date' => '2026-12-20',
+            'time_slot' => 'morning',
+            'airline' => 'Vietnam',
+            'sort_by' => 'price',
+            'sort_direction' => 'asc',
+        ]))
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $matchingFlight->id)
+            ->assertJsonPath('data.0.flight_code', 'VN501')
+            ->assertJsonPath('data.0.available_seats', 10);
+    }
+
+    public function test_flight_list_rejects_untrusted_sort_columns(): void
+    {
+        $this->getJson('/api/flights?sort_by=id%3Bdrop%20table%20flights')
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['sort_by']);
+    }
+
+    public function test_api_cors_allows_vercel_and_localhost_on_arbitrary_ports(): void
+    {
+        $this->withHeader('Origin', 'https://skywings-app-net.vercel.app')
+            ->getJson('/api/flights')
+            ->assertOk()
+            ->assertHeader('access-control-allow-origin', 'https://skywings-app-net.vercel.app');
+
+        $this->withHeader('Origin', 'http://localhost:4321')
+            ->getJson('/api/flights')
+            ->assertOk()
+            ->assertHeader('access-control-allow-origin', 'http://localhost:4321');
+    }
+
+    public function test_legacy_flight_updates_keep_canonical_seats_and_capacity_synchronized(): void
+    {
+        $flight = Flight::create([
+            'flight_number' => 'VN701',
+            'origin' => 'SGN',
+            'destination' => 'HAN',
+            'departure_time' => now()->addDay(),
+            'price' => 1250000,
+            'seats_available' => 150,
+        ]);
+
+        $this->assertDatabaseHas('flights', [
+            'id' => $flight->id,
+            'flight_code' => 'VN701',
+            'available_seats' => 150,
+            'seats_available' => 150,
+            'total_seats' => 150,
+        ]);
+
+        $flight->update(['seats_available' => 200]);
+
+        $this->assertDatabaseHas('flights', [
+            'id' => $flight->id,
+            'available_seats' => 200,
+            'seats_available' => 200,
+            'total_seats' => 200,
+        ]);
     }
 }

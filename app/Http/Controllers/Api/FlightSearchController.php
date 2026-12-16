@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\FlightResource;
 use App\Models\Flight;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
@@ -17,12 +18,88 @@ class FlightSearchController extends Controller
     {
         return FlightResource::collection(
             Flight::query()
+                ->where('is_featured', true)
                 ->where('departure_time', '>=', now())
-                ->where('seats_available', '>', 0)
+                ->where('available_seats', '>', 0)
+                ->whereIn('status', ['scheduled', 'delayed'])
                 ->orderBy('price')
                 ->orderBy('departure_time')
                 ->limit(6)
                 ->get(),
+        );
+    }
+
+    public function index(Request $request): JsonResponse|AnonymousResourceCollection
+    {
+        if ($request->hasAny(['from', 'to', 'return_date'])) {
+            return $this->__invoke($request);
+        }
+
+        $request->merge([
+            'origin' => $request->input('origin', $request->input('from')),
+            'destination' => $request->input('destination', $request->input('to')),
+            'departure_date' => $request->input('date', $request->input('departure_date')),
+        ]);
+
+        $filters = $request->validate([
+            'origin' => ['nullable', 'string', 'max:191'],
+            'destination' => ['nullable', 'string', 'max:191'],
+            'departure_date' => ['nullable', 'date_format:Y-m-d'],
+            'time_slot' => ['nullable', Rule::in(['morning', 'afternoon', 'evening'])],
+            'airline' => ['nullable', 'string', 'max:191'],
+            'cabin_class' => ['nullable', Rule::in(Flight::CABIN_CLASSES)],
+            'passengers' => ['nullable', 'integer', 'between:1,9'],
+            'sort_by' => ['nullable', Rule::in(['price', 'departure_time'])],
+            'sort_direction' => ['nullable', Rule::in(['asc', 'desc'])],
+        ]);
+
+        $query = Flight::query()
+            ->whereIn('status', ['scheduled', 'delayed'])
+            ->where('available_seats', '>', 0)
+            ->when(
+                $filters['origin'] ?? null,
+                fn (Builder $query, string $value) => $query->where('origin', 'like', "%{$value}%"),
+            )
+            ->when(
+                $filters['destination'] ?? null,
+                fn (Builder $query, string $value) => $query->where('destination', 'like', "%{$value}%"),
+            )
+            ->when(
+                $filters['departure_date'] ?? null,
+                fn (Builder $query, string $value) => $query->whereDate('departure_time', $value),
+            )
+            ->when(
+                $filters['airline'] ?? null,
+                fn (Builder $query, string $value) => $query->where('airline', 'like', "%{$value}%"),
+            )
+            ->when(
+                $filters['cabin_class'] ?? null,
+                fn (Builder $query, string $value) => $query->where('cabin_class', $value),
+            )
+            ->when(
+                $filters['passengers'] ?? null,
+                fn (Builder $query, int $value) => $query->where('available_seats', '>=', $value),
+            )
+            ->when($filters['time_slot'] ?? null, function (Builder $query, string $timeSlot): void {
+                [$start, $end] = match ($timeSlot) {
+                    'morning' => ['05:00:00', '11:59:59'],
+                    'afternoon' => ['12:00:00', '17:59:59'],
+                    'evening' => ['18:00:00', '23:59:59'],
+                };
+
+                $query->whereTime('departure_time', '>=', $start)
+                    ->whereTime('departure_time', '<=', $end);
+            });
+
+        $sortBy = $filters['sort_by'] ?? 'departure_time';
+        $sortDirection = $filters['sort_direction'] ?? 'asc';
+
+        return FlightResource::collection(
+            $query
+                ->orderBy($sortBy, $sortDirection)
+                ->orderBy('id')
+                ->paginate(20)
+                ->withQueryString(),
         );
     }
 
@@ -94,7 +171,8 @@ class FlightSearchController extends Controller
             ->where('destination', 'like', "%{$destination}%")
             ->whereDate('departure_time', $date)
             ->where('cabin_class', $cabinClass)
-            ->where('seats_available', '>=', $passengers)
+            ->where('available_seats', '>=', $passengers)
+            ->whereIn('status', ['scheduled', 'delayed'])
             ->orderBy('departure_time')
             ->orderBy('flight_number')
             ->get();
