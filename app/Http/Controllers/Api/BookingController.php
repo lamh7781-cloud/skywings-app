@@ -15,13 +15,24 @@ class BookingController extends Controller
 {
     public function store(Request $request, BookingService $bookingService): JsonResponse
     {
+        $request->merge([
+            'seat_class' => $request->input('seat_class')
+                ?? $request->input('cabin_class')
+                ?? 'economy',
+            'passenger_id_card' => $request->input('passenger_id_card')
+                ?? $request->input('passport_number'),
+            'payment_method' => $request->input('payment_method') === 'bank_card'
+                ? 'card'
+                : $request->input('payment_method'),
+        ]);
+
         $validated = $request->validate([
             'flight_id' => ['required', 'integer', 'exists:flights,id'],
             'passenger_name' => ['required', 'string', 'max:191'],
             'passenger_email' => ['required', 'email', 'max:191'],
             'passenger_phone' => ['required', 'string', 'max:32'],
             'passenger_id_card' => ['nullable', 'string', 'max:64'],
-            'seat_class' => ['required', Rule::in(['economy', 'business'])],
+            'seat_class' => ['nullable', 'string'],
             'quantity' => ['required', 'integer', 'between:1,9'],
             'payment_method' => ['required', Rule::in(['vnpay', 'momo', 'bank_transfer', 'card'])],
         ]);

@@ -89,6 +89,113 @@ class BookingApiTest extends TestCase
         $this->assertDatabaseCount('bookings', 0);
     }
 
+    public function test_booking_defaults_to_economy_and_prefers_seat_class_over_cabin_class(): void
+    {
+        $user = User::factory()->create();
+        $flight = $this->createFlight();
+        $payloadWithoutClass = $this->bookingData($flight);
+        unset($payloadWithoutClass['seat_class']);
+
+        $this->actingAs($user, 'sanctum')
+            ->postJson('/api/bookings', $payloadWithoutClass)
+            ->assertCreated()
+            ->assertJsonPath('data.seat_class', 'economy');
+
+        $this->postJson('/api/bookings', $this->bookingData($flight, [
+            'seat_class' => 'economy',
+            'cabin_class' => 'business',
+        ]))
+            ->assertCreated()
+            ->assertJsonPath('data.seat_class', 'economy');
+
+        $this->assertDatabaseCount('bookings', 2);
+    }
+
+    public function test_booking_uses_cabin_class_when_seat_class_is_missing(): void
+    {
+        $user = User::factory()->create();
+        $flight = Flight::create([
+            'flight_number' => 'VN904',
+            'origin' => 'SGN',
+            'destination' => 'HAN',
+            'departure_time' => now()->addDay(),
+            'price' => 2300000,
+            'cabin_class' => 'business',
+            'total_seats' => 10,
+            'available_seats' => 10,
+        ]);
+        $payload = $this->bookingData($flight, ['cabin_class' => 'business']);
+        unset($payload['seat_class']);
+
+        $this->actingAs($user, 'sanctum')
+            ->postJson('/api/bookings', $payload)
+            ->assertCreated()
+            ->assertJsonPath('data.seat_class', 'business');
+    }
+
+    public function test_booking_maps_frontend_passport_and_bank_card_fields(): void
+    {
+        $user = User::factory()->create();
+        $flight = Flight::create([
+            'flight_number' => 'VN902',
+            'origin' => 'SGN',
+            'destination' => 'HAN',
+            'departure_time' => now()->addDay(),
+            'price' => 2300000,
+            'cabin_class' => 'business',
+            'total_seats' => 10,
+            'available_seats' => 10,
+        ]);
+        $payload = $this->bookingData($flight, [
+            'seat_class' => 'business',
+            'payment_method' => 'bank_card',
+            'passport_number' => 'A12345678',
+        ]);
+        unset($payload['passenger_id_card']);
+
+        $response = $this->actingAs($user, 'sanctum')
+            ->postJson('/api/bookings', $payload)
+            ->assertCreated()
+            ->assertJsonPath('data.seat_class', 'business')
+            ->assertJsonPath('data.payment_method', 'card')
+            ->assertJsonPath('data.passenger_id_card', 'A12345678');
+
+        $bookingId = $response->json('data.id');
+        $this->assertDatabaseHas('bookings', [
+            'id' => $bookingId,
+            'seat_class' => 'business',
+            'payment_method' => 'card',
+        ]);
+        $this->assertDatabaseMissing('bookings', [
+            'id' => $bookingId,
+            'passenger_id_card' => 'A12345678',
+        ]);
+    }
+
+    public function test_booking_rejects_cabin_classes_not_supported_by_bookings(): void
+    {
+        $user = User::factory()->create();
+        $flight = Flight::create([
+            'flight_number' => 'VN903',
+            'origin' => 'SGN',
+            'destination' => 'HAN',
+            'departure_time' => now()->addDay(),
+            'price' => 1800000,
+            'cabin_class' => 'premium_economy',
+            'total_seats' => 10,
+            'available_seats' => 10,
+        ]);
+
+        $this->actingAs($user, 'sanctum')
+            ->postJson('/api/bookings', $this->bookingData($flight, [
+                'seat_class' => 'premium_economy',
+            ]))
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['seat_class']);
+
+        $this->assertDatabaseCount('bookings', 0);
+    }
+
     public function test_booking_price_uses_the_selected_flight_cabin_record(): void
     {
         $user = User::factory()->create();

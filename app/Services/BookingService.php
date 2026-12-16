@@ -41,7 +41,10 @@ class BookingService
                 ]);
             }
 
-            if ($flight->cabin_class !== $data['seat_class']) {
+            if (
+                ! in_array($data['seat_class'], ['economy', 'business'], true)
+                || $flight->cabin_class !== $data['seat_class']
+            ) {
                 throw ValidationException::withMessages([
                     'seat_class' => ['The selected cabin class is not available on this flight.'],
                 ]);
